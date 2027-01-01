@@ -9,22 +9,34 @@ local TweenService = game:GetService("TweenService")
 while not Players.LocalPlayer do task.wait(0.2) end
 local player = Players.LocalPlayer
 
--- Chon noi dat GUI & xoa ban cu neu chay lai
+-- Chon noi dat GUI & xoa ban cu neu chay lai (tuong thich moi executor: Rosemary / Solara / Volcano / Xeno / Delta...)
 local parent = (function()
-	local ok, hui = pcall(function() return type(gethui) == "function" and gethui() or nil end)
-	local p = (ok and hui) or player:WaitForChild("PlayerGui")
-	local old = p:FindFirstChild("BanHub")
-	if old then old:Destroy() end
-	local oldFov = p:FindFirstChild("BanHubFOV")
-	if oldFov then oldFov:Destroy() end
-	return p
+	local candidates = {}
+	local okH, hui = pcall(function() return type(gethui) == "function" and gethui() or nil end)
+	if okH and typeof(hui) == "Instance" then table.insert(candidates, hui) end
+	local okC, cg = pcall(function() return game:GetService("CoreGui") end)
+	if okC and typeof(cg) == "Instance" then table.insert(candidates, cg) end
+	local pg = player:WaitForChild("PlayerGui", 15)
+	if pg then table.insert(candidates, pg) end
+	for _, p in ipairs(candidates) do
+		pcall(function()
+			local old = p:FindFirstChild("BanHub")
+			if old then old:Destroy() end
+			local oldFov = p:FindFirstChild("BanHubFOV")
+			if oldFov then oldFov:Destroy() end
+		end)
+	end
+	return candidates[1] or pg
 end)()
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "BanHub"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = parent
+local okParent = pcall(function() gui.Parent = parent end)
+if not okParent or not gui.Parent then
+	gui.Parent = player:WaitForChild("PlayerGui")
+end
 
 -- Mau sac (Dark Cyber - sac net, de doc)
 local C = {
@@ -73,12 +85,17 @@ local function neonText(obj, thickness)
 	return s
 end
 
--- Phong chu (dung FontFace, loi thi quay ve Gotham)
+-- Phong chu an toan da executor (dung Enum.Font san co de tranh loi mat chu / menu den tren Solara, Xeno, Volcano...)
 local function setFont(obj, family, weight, fallback)
-	local fontOk = pcall(function()
-		obj.FontFace = Font.new("rbxasset://fonts/families/" .. family .. ".json", weight or Enum.FontWeight.Regular)
-	end)
-	if not fontOk then obj.Font = fallback or Enum.Font.GothamBold end
+	if family == "Michroma" then
+		obj.Font = fallback or Enum.Font.GothamBlack
+	elseif weight == Enum.FontWeight.Bold or weight == Enum.FontWeight.ExtraBold then
+		obj.Font = fallback or Enum.Font.GothamBold
+	elseif weight == Enum.FontWeight.SemiBold or weight == Enum.FontWeight.Medium then
+		obj.Font = fallback or Enum.Font.GothamMedium
+	else
+		obj.Font = fallback or Enum.Font.Gotham
+	end
 end
 
 local WIN_W, WIN_H = 640, 430
@@ -503,8 +520,19 @@ local RunService = game:GetService("RunService")
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
-local CommF = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
-local QuestData = require(RS:WaitForChild("Quests"))
+local CommF = RS:WaitForChild("Remotes", 15) and RS.Remotes:WaitForChild("CommF_", 15)
+local QuestData = {}
+do
+	local okQ, qm = pcall(function()
+		local mod = RS:WaitForChild("Quests", 8)
+		return mod and require(mod) or nil
+	end)
+	if okQ and type(qm) == "table" then
+		QuestData = qm
+	else
+		warn("[B.an hub] Khong the require(Quests) tren executor nay — dung che do an toan (khong crash menu).")
+	end
+end
 
 -- Tu nhan dien Sea 1 / Sea 2 / Sea 3 (kiem tra ca PlaceId lan ten Map/Locations)
 local function detectSea()
@@ -1170,9 +1198,9 @@ local function useSkills(mob)
 	end
 end
 
-local NetFolder = RS:WaitForChild("Modules"):WaitForChild("Net")
-local RegAttack = NetFolder:WaitForChild("RE/RegisterAttack")
-local RegHit = NetFolder:WaitForChild("RE/RegisterHit")
+local NetFolder = RS:WaitForChild("Modules", 8) and RS.Modules:WaitForChild("Net", 8)
+local RegAttack = NetFolder and NetFolder:WaitForChild("RE/RegisterAttack", 8)
+local RegHit = NetFolder and NetFolder:WaitForChild("RE/RegisterHit", 8)
 local function hitPartOf(m)
 	return m:FindFirstChild("ModelHitbox") or m:FindFirstChild("UpperTorso") or m:FindFirstChild("Head")
 		or m:FindFirstChild("HumanoidRootPart")
@@ -1192,8 +1220,17 @@ local function directHit(target, center, bringName)
 			end
 		end
 	end
-	RegAttack:FireServer(0.4)
-	RegHit:FireServer(first, others)
+	if RegAttack and RegHit then
+		pcall(function()
+			RegAttack:FireServer(0.4)
+			RegHit:FireServer(first, others)
+		end)
+	else
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton1(Vector2.new())
+		end)
+	end
 end
 
 local function bringMobs(center, filterName, radius)
@@ -2540,11 +2577,19 @@ end)()
 
 -- ================= AUTO RAID =================
 local inRaid
-;(function()
-local RaidList = require(RS:WaitForChild("Raids"))
+do local _ok, _err = pcall(function()
+local RaidList = {
+	raids = { "Flame", "Ice", "Quake", "Light", "Dark", "Spider", "Rumble", "Magma", "Buddha", "Sand" },
+	advancedRaids = { "Dough", "Phoenix" },
+}
+pcall(function()
+	local mod = RS:WaitForChild("Raids", 6)
+	local rl = mod and require(mod) or nil
+	if type(rl) == "table" and type(rl.raids) == "table" then RaidList = rl end
+end)
 local RAID_FRUITS = {}
 for _, f in ipairs(RaidList.raids) do table.insert(RAID_FRUITS, f) end
-for _, f in ipairs(RaidList.advancedRaids) do table.insert(RAID_FRUITS, f) end
+for _, f in ipairs(RaidList.advancedRaids or {}) do table.insert(RAID_FRUITS, f) end
 pcall(function()
 	local cur = player.Data.DevilFruit.Value:match("^(%a+)%-")
 	if cur and table.find(RAID_FRUITS, cur) then Raid.fruit = cur end
@@ -2975,7 +3020,7 @@ local rnPad = Instance.new("UIPadding")
 rnPad.PaddingLeft = UDim.new(0, 10)
 rnPad.PaddingRight = UDim.new(0, 10)
 rnPad.Parent = raidNote
-end)()
+end) if not _ok then warn("[B.an hub] Auto Raid:", _err) end end
 
 -- Thanh trang thai da ghim san o day khung (bottomBar), khong can lap lai o tung tab
 local function makeStatusLabel()
@@ -3039,7 +3084,7 @@ local function travelSea(targetSea)
 end
 
 -- ================= NHIEM VU AN SEA 1 (ISLAND SECRETS: LV 2800 -> 3000) =================
-;(function()
+do local _ok, _err = pcall(function()
 	local SEA1_ISLAND_POS = {
 		["Colosseum"] = Vector3.new(-2143.4, 152.1, -3025.5),
 		["Desert"] = Vector3.new(1330.7, 103.6, 4489.3),
@@ -4592,7 +4637,7 @@ end
 			updateSecretCard()
 		end
 	end)
-end)()
+end) if not _ok then warn("[B.an hub] Island Secrets:", _err) end end
 
 do
 local stopBtn = makeButton("Dung bay ngay", tpPage, -20)
@@ -4698,7 +4743,7 @@ end
 --- ================= HO TRO PVP (SILENT AIM V3 - DE IM CAM VAN TRUNG + FULL HOOKS + MOBILE) =================
 local PvP
 local hookSupported, solaraAimAssistOK, solaraMouseOK = false, false, false
-;(function()
+do local _ok, _err = pcall(function()
 local CAS = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
 local CommE = RS:WaitForChild("Remotes"):FindFirstChild("CommE")
@@ -7191,10 +7236,10 @@ makeToggle(pvpPage, "Debug F9 (in Remote khi ban/tung chieu)", false, function(o
 end)
 
 makeStatusLabel(pvpPage)
-end)()
+end) if not _ok then warn("[B.an hub] PvP:", _err) end end
 
 -- ================= HOME DASHBOARD + REDEEM CODES =================
-;(function()
+do local _ok, _err = pcall(function()
 local homeInfo = Instance.new("TextLabel")
 homeInfo.Size = UDim2.new(1, 0, 0, 108)
 homeInfo.BackgroundColor3 = C.card
@@ -7356,7 +7401,7 @@ end)
 local hopBtnHome = makeButton("Hop Server it nguoi", homeSrvRow)
 hopBtnHome.MouseButton1Click:Connect(function() task.spawn(hopNow) end)
 makeStatusLabel(homePage)
-end)()
+end) if not _ok then warn("[B.an hub] Home:", _err) end end
 
 -- ================= AUTO STATS (TAB STATS) =================
 local StatsCfg = {
@@ -7442,7 +7487,7 @@ local FruitCfg = {
 	hopDelay = 12,
 }
 local clearWorldESP
-;(function()
+do local _ok, _err = pcall(function()
 local FRUIT_DIR = "banhub_fruits"
 local SAFE_FUSER = player.Name:gsub("[^%w_%-]", "_")
 local STOCK_FILE = FRUIT_DIR .. "/stock_" .. SAFE_FUSER .. ".json"
@@ -8386,7 +8431,7 @@ task.spawn(function()
 				end
 			end
 		elseif next(worldEspMap) then
-			clearWorldESP()
+			if clearWorldESP then pcall(clearWorldESP) end
 		end
 		task.wait(0.6)
 	end
@@ -8448,10 +8493,10 @@ ExtraFarm._getHeldFruits = getHeldFruits
 ExtraFarm._isGachaOnCooldown = isGachaOnCooldown
 ExtraFarm._autoRandomToggle = autoRandomToggle
 ExtraFarm._autoStoreToggle = autoStoreToggle
-end)()
+end) if not _ok then warn("[B.an hub] Fruit/Shop:", _err) end end
 
 -- ================= AUTO FARM CANDY + ROLL TRAI + TU CAT RUONG (SU KIEN GIANG SINH 2026 — CHUAN WIKI) =================
-;(function()
+do local _ok, _err = pcall(function()
 	local _Players = game:GetService("Players")
 	local CandyCfg = {
 		autoRoll = false,
@@ -9373,7 +9418,7 @@ end)()
 		end
 		clearCandyESP()
 	end)
-end)()
+end) if not _ok then warn("[B.an hub] Auto Candy:", _err) end end
 
 -- ================= MISC / SETTINGS (TAB SETTINGS) =================
 local Misc = {
@@ -9386,7 +9431,7 @@ local Misc = {
 	conns = {},
 }
 local applyWalkWater
-;(function()
+do local _ok, _err = pcall(function()
 -- Anti-AFK (chong bi kick sau 20 phut treo farm)
 table.insert(Misc.conns, player.Idled:Connect(function()
 	if Misc.antiAfk and gui.Parent then
@@ -9499,10 +9544,10 @@ resetCfgBtn.MouseButton1Click:Connect(function()
 	setStatus("Da xoa file cai dat!")
 end)
 makeStatusLabel(settingsPage)
-end)()
+end) if not _ok then warn("[B.an hub] Settings:", _err) end end
 
 -- ================= CHOI NHIEU CUA SO / MULTI-ACC (TAB MULTI-ACC) =================
-;(function()
+do local _ok, _err = pcall(function()
 	local GuiService = game:GetService("GuiService")
 	local MULTI_DIR = "banhub_multi"
 	local SAFE_USER = player.Name:gsub("[^%w_%-]", "_")
@@ -10105,10 +10150,10 @@ end)()
 		table.clear(Multi.conns)
 		pcall(function() if isfile and delfile and isfile(MY_FILE) then delfile(MY_FILE) end end)
 	end
-end)()
+end) if not _ok then warn("[B.an hub] Multi-Acc:", _err) end end
 
 -- ================= KAITUN 1-CLICK (FULL SEA 1 -> SEA 3 + FULL MELEE & KIEM + LV 3000) =================
-;(function()
+do local _ok, _err = pcall(function()
 	local KAITUN_FILE = "banhub_kaitun_" .. player.Name:gsub("[^%w_%-]", "_") .. ".json"
 	local Kaitun = {
 		autoStats = true,
@@ -11017,7 +11062,7 @@ end)()
 			task.wait(2)
 		end
 	end)
-end)()
+end) if not _ok then warn("[B.an hub] Kaitun:", _err) end end
 
 -- Don dep toan bo khi dong hoac chay lai Hub
 local function cleanupAll()
@@ -11031,7 +11076,7 @@ local function cleanupAll()
 	pcall(setFloat, false) -- go BodyVelocity "BanFloat" de nhan vat khong bi treo lo lung sau khi dong Hub
 	if Misc.walkWater then pcall(applyWalkWater, false) end
 	if Misc.whiteScreen then pcall(function() RunService:Set3dRenderingEnabled(true) end) end
-	clearWorldESP()
+	if clearWorldESP then pcall(clearWorldESP) end
 	if ExtraFarm._clearSecretESP then pcall(ExtraFarm._clearSecretESP) end
 	if ExtraFarm._cleanupMulti then pcall(ExtraFarm._cleanupMulti) end
 	for _, c in ipairs(ExtraFarm._secretConns or {}) do pcall(function() c:Disconnect() end) end
