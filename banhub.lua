@@ -8515,11 +8515,113 @@ do local _ok, _err = pcall(function()
 		deliveryResetAt = 0,
 		boxTargetPos = nil,
 		boxTargetAt = 0,
-		-- Dem thong ke
+		-- Dem thong ke & tuan tra dao
 		chimneysDone = 0,
 		giftsBroken = 0,
+		northPoleVisitedAt = -999,
+		patrolIdx = 0,
 	}
 	ExtraFarm._candyCfg = CandyCfg
+
+	-- ---- Tim vi tri North Pole & danh sach dao trong Sea (chong dung im vi StreamingEnabled) ----
+	local NP_KW = { "north pole", "northpole", "christmas", "xmas", "holiday", "santa" }
+	local SKIP_LOC_KW = { "raid", "dungeon", "mirror", "dimension", "submerged", "underwater", "cursed ship", "upper yard", "trial", "temple", "arena", "colosseum", "mansion", "cafe", "sea" }
+
+	local function findNorthPolePos()
+		local wo = workspace:FindFirstChild("_WorldOrigin")
+		local loc = wo and wo:FindFirstChild("Locations")
+		if loc then
+			for _, p in ipairs(loc:GetChildren()) do
+				local ln = p.Name:lower()
+				for _, kw in ipairs(NP_KW) do
+					if ln:find(kw, 1, true) then
+						local ok, cf = pcall(function() return p:GetPivot() end)
+						if ok and typeof(cf) == "CFrame" then return cf.Position, p.Name end
+						if p:IsA("BasePart") then return p.Position, p.Name end
+					end
+				end
+			end
+		end
+		local map = workspace:FindFirstChild("Map")
+		if map then
+			for _, m in ipairs(map:GetChildren()) do
+				local ln = m.Name:lower()
+				for _, kw in ipairs(NP_KW) do
+					if ln:find(kw, 1, true) then
+						local ok, cf = pcall(function() return m:GetPivot() end)
+						if ok and typeof(cf) == "CFrame" then return cf.Position, m.Name end
+					end
+				end
+			end
+		end
+		return nil, nil
+	end
+
+	local function getPatrolIslands()
+		local list = {}
+		local seen = {}
+		local onSub = onSubmerged and onSubmerged() or false
+		local wo = workspace:FindFirstChild("_WorldOrigin")
+		local loc = wo and wo:FindFirstChild("Locations")
+		if loc then
+			for _, p in ipairs(loc:GetChildren()) do
+				local name = p.Name
+				local ln = name:lower()
+				if not seen[name] and ln ~= "sea" then
+					local skip = false
+					if not onSub then
+						for _, sk in ipairs(SKIP_LOC_KW) do
+							if ln == sk or (sk ~= "sea" and ln:find(sk, 1, true)) then
+								-- Giu lai "Castle on the Sea" & "Sea of Treats"
+								if not (ln:find("castle on the sea", 1, true) or ln:find("sea of treats", 1, true)) then
+									skip = true
+									break
+								end
+							end
+						end
+					end
+					if not skip then
+						local ok, cf = pcall(function() return p:GetPivot() end)
+						local pos = (ok and typeof(cf) == "CFrame") and cf.Position or (p:IsA("BasePart") and p.Position or nil)
+						if pos then
+							local isSubPos = (SEA == 3 and pos.Y < -1500)
+							local isSpecialPos = (SEA == 1 and (pos.X > 50000 or pos.Y > 4000)) or (SEA == 2 and pos.Z > 25000)
+							if (onSub and isSubPos) or (not onSub and not isSubPos and not isSpecialPos) then
+								seen[name] = true
+								table.insert(list, { name = name, pos = pos })
+							end
+						end
+					end
+				end
+			end
+		end
+		-- Fallback: dung NPC_POS neu Locations trong
+		if #list == 0 and NPC_POS then
+			local fallbackNames = (SEA == 3) and {
+				"Tiki Quest Giver 3", "Tiki Quest Giver 1", "Candy Cane Quest Giver",
+				"Chocolate Quest Giver 1", "Cake Quest Giver 1", "Ice Cream Quest Giver",
+				"Peanut Quest Giver", "Haunted Castle Quest Giver 1", "Turtle Adventure Quest Giver",
+				"Deep Forest Quest Giver", "Hydra Town Quest Giver", "Dragon Crew Quest Giver",
+				"Marine Tree Quest Giver", "Pirate Port Quest Giver",
+			} or (SEA == 2) and {
+				"Forgotten Quest Giver", "Frost Quest Giver", "Fire Quest Giver",
+				"Ice Quest Giver", "Snow Quest Giver", "Graveyard Quest Giver",
+				"Marine Quest Giver", "Area 1 Quest Giver", "Area 2 Quest Giver",
+			} or {
+				"Experienced Captain", "Military Detective", "Freebooter",
+				"The Mayor", "Colosseum Quest Giver", "Head Jailer",
+				"Sky Adventurer", "Marine", "Villager", "Desert Adventurer",
+				"Pirate Adventurer", "Adventurer", "Bandit Quest Giver",
+			}
+			for _, n in ipairs(fallbackNames) do
+				if NPC_POS[n] then
+					table.insert(list, { name = n, pos = NPC_POS[n] })
+				end
+			end
+		end
+		table.sort(list, function(a, b) return a.name < b.name end)
+		return list
+	end
 
 	-- ---- Tien ich chung ----
 	local function getMyLevel()
@@ -8742,12 +8844,25 @@ do local _ok, _err = pcall(function()
 			or ln:find("boss", 1, true) ~= nil
 	end
 
-	local function parseMobLevel(m)
+	local function getMobLabelText(m, h)
+		local txt = tostring(m.Name or "")
+		if h and h.DisplayName and h.DisplayName ~= "" then
+			txt = txt .. " " .. tostring(h.DisplayName)
+		end
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Text and d.Text ~= "" then
+				txt = txt .. " " .. d.Text
+			end
+		end
+		return txt
+	end
+
+	local function parseMobLevel(m, labelText)
 		local attr = m:GetAttribute("Level")
 		if type(attr) == "number" then return attr end
 		local lvObj = m:FindFirstChild("Level")
 		if lvObj and lvObj:IsA("ValueBase") and type(lvObj.Value) == "number" then return lvObj.Value end
-		local num = m.Name:match("[Ll][Vv]%.?%s*(%d+)")
+		local num = tostring(labelText or m.Name):match("[Ll][Vv]%.?%s*(%d+)")
 		return num and tonumber(num) or nil
 	end
 
@@ -8764,16 +8879,17 @@ do local _ok, _err = pcall(function()
 		for _, m in ipairs(enemies:GetChildren()) do
 			local h, r = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
 			if h and r and h.Health > 0 and m:IsA("Model") then
+				local labelText = getMobLabelText(m, h)
 				local stripped = stripMobName and stripMobName(m.Name) or m.Name
-				local special = isSpecialXmasMob(m.Name) or isSpecialXmasMob(stripped)
+				local special = isSpecialXmasMob(labelText) or isSpecialXmasMob(stripped)
 				local fromBox = nearBox and (r.Position - nearBox).Magnitude < 150
-				local festive = special or fromBox or isFestiveMobName(m.Name) or isFestiveMobName(stripped)
+				local festive = special or fromBox or isFestiveMobName(labelText) or isFestiveMobName(stripped)
 					or m:GetAttribute("Elf") == true or m:FindFirstChild("Elf") ~= nil
 
 				if festive then
 					local passLevel = true
 					if not ignoreLevelRule and CandyCfg.strictLevel100 and not special and not fromBox and myLv > 0 then
-						local mlv = parseMobLevel(m)
+						local mlv = parseMobLevel(m, labelText)
 						if mlv and math.abs(mlv - myLv) > 100 then
 							passLevel = false
 						end
@@ -9129,9 +9245,22 @@ do local _ok, _err = pcall(function()
 			end
 		end
 
-		-- 4. Giao qua Ong Khoi o North Pole (10-70 Candy/nha, 8 nha/30p)
-		if CandyCfg.farmChimney and (#sc.chimneys > 0 or sc.santa) then
-			if doGiftDelivery(hrp) then return end
+		-- 4. Giao qua Ong Khoi o North Pole (10-70 Candy/nha, 8 nha/30p) — Tu dong bay toi North Pole neu chua tai!
+		if CandyCfg.farmChimney then
+			if #sc.chimneys > 0 or sc.santa then
+				if doGiftDelivery(hrp) then return end
+			elseif now >= (CandyCfg.deliveryResetAt or 0) and (CandyCfg.deliveryCount or 0) < 8 and (now - (CandyCfg.northPoleVisitedAt or -999)) > 45 then
+				local npPos, npName = findNorthPolePos()
+				if npPos then
+					CandyCfg.northPoleVisitedAt = now
+					setStatus("Auto Candy: bay toi " .. tostring(npName or "North Pole") .. " de giao ong khoi...")
+					moveTo(CFrame.new(npPos + Vector3.new(0, 65, 0)))
+					if not ExtraFarm.candy then return end
+					task.wait(1.0)
+					scanWorld(true)
+					return
+				end
+			end
 		end
 
 		-- 5. Dap / Mo Hop Qua Giang Sinh (Gift Box -> 1-4 Candy + Stockings + spawn Runaway Elf)
@@ -9161,7 +9290,23 @@ do local _ok, _err = pcall(function()
 			end
 		end
 
-		-- 7. Khong tim thay muc tieu nao -> cho quet lai
+		-- 7. Khong co muc tieu nao dang tai quanh day -> TU DONG BAY TUAN TRA CAC DAO DE STREAM HOP QUA & QUAI [ELF]!
+		local islands = getPatrolIslands()
+		if #islands > 0 then
+			CandyCfg.patrolIdx = ((CandyCfg.patrolIdx or 0) % #islands) + 1
+			local targetIsl = islands[CandyCfg.patrolIdx]
+			if targetIsl and targetIsl.pos then
+				setStatus(("Auto Candy: tuan tra dao [%s] (%d/%d) tim Gift / [Elf]..."):format(
+					targetIsl.name, CandyCfg.patrolIdx, #islands
+				))
+				moveTo(CFrame.new(targetIsl.pos + Vector3.new(0, 75, 0)))
+				if not ExtraFarm.candy then return end
+				task.wait(1.0)
+				scanWorld(true)
+				return
+			end
+		end
+
 		local cNum, sNum = getXmasInventory(false)
 		setStatus(("Auto Candy (Lv.%d | %d Candy | %d Stockings): cho Ong khoi / Gift / [Elf]..."):format(getMyLevel(), cNum, sNum))
 		task.wait(1.5)
@@ -9300,40 +9445,66 @@ do local _ok, _err = pcall(function()
 	btnSanta.MouseButton1Click:Connect(function()
 		task.spawn(function()
 			local sc = scanWorld(true)
-			if sc.santa and sc.santa.Parent then
-				local p = instPos(sc.santa)
-				if p then
-					setStatus("Dang bay toi Santa Claus...")
+			local targetPos = (sc.santa and sc.santa.Parent) and instPos(sc.santa) or nil
+			if not targetPos then
+				local npPos, npName = findNorthPolePos()
+				if npPos then
+					setStatus("Dang bay toi " .. tostring(npName or "North Pole") .. " de tim Santa...")
 					setFloat(true)
 					Mover.active = true
-					moveTo(CFrame.new(p + Vector3.new(0, 3, -4)))
+					moveTo(CFrame.new(npPos + Vector3.new(0, 65, 0)))
+					task.wait(1.0)
+					sc = scanWorld(true)
+					targetPos = (sc.santa and sc.santa.Parent) and instPos(sc.santa) or npPos
+					moveTo(CFrame.new(targetPos + Vector3.new(0, 3, -4)))
 					Mover.active = false
 					if not isBusy() then setFloat(false) end
-					setStatus("Da toi Santa Claus!")
+					setStatus(sc.santa and "Da toi Santa Claus!" or "Da toi North Pole!")
+					return
 				end
-			else
-				setStatus("Khong thay Santa Claus! Bam icon hop qua tren la ban de qua North Pole truoc.")
+				setStatus("Khong thay North Pole / Santa! Bam icon hop qua tren la ban de qua North Pole truoc.")
+				return
 			end
+			setStatus("Dang bay toi Santa Claus...")
+			setFloat(true)
+			Mover.active = true
+			moveTo(CFrame.new(targetPos + Vector3.new(0, 3, -4)))
+			Mover.active = false
+			if not isBusy() then setFloat(false) end
+			setStatus("Da toi Santa Claus!")
 		end)
 	end)
 	local btnTree = makeButton("Bay toi Tree Elf", xmasRow1)
 	btnTree.MouseButton1Click:Connect(function()
 		task.spawn(function()
 			local sc = scanWorld(true)
-			if sc.treeElf and sc.treeElf.Parent then
-				local p = instPos(sc.treeElf)
-				if p then
-					setStatus("Dang bay toi Tree Elf (Cong Krampus)...")
+			local targetPos = (sc.treeElf and sc.treeElf.Parent) and instPos(sc.treeElf) or nil
+			if not targetPos then
+				local npPos = findNorthPolePos()
+				if npPos then
+					setStatus("Dang bay toi North Pole tim Tree Elf...")
 					setFloat(true)
 					Mover.active = true
-					moveTo(CFrame.new(p + Vector3.new(0, 3, -4)))
+					moveTo(CFrame.new(npPos + Vector3.new(0, 65, 0)))
+					task.wait(1.0)
+					sc = scanWorld(true)
+					targetPos = (sc.treeElf and sc.treeElf.Parent) and instPos(sc.treeElf) or npPos
+					moveTo(CFrame.new(targetPos + Vector3.new(0, 3, -4)))
 					Mover.active = false
 					if not isBusy() then setFloat(false) end
-					setStatus("Da toi Tree Elf!")
+					setStatus(sc.treeElf and "Da toi Tree Elf!" or "Da toi North Pole!")
+					return
 				end
-			else
 				setStatus("Khong thay Tree Elf trong vung tai.")
+				return
 			end
+			setStatus("Dang bay toi Tree Elf (Cong Krampus)...")
+			setFloat(true)
+			Mover.active = true
+			moveTo(CFrame.new(targetPos + Vector3.new(0, 3, -4)))
+			Mover.active = false
+			if not isBusy() then setFloat(false) end
+			setStatus("Da toi Tree Elf!")
 		end)
 	end)
 
@@ -9343,6 +9514,7 @@ do local _ok, _err = pcall(function()
 		CandyCfg.holdingGifts = false
 		CandyCfg.deliveryCount = 0
 		CandyCfg.deliveryResetAt = 0
+		CandyCfg.northPoleVisitedAt = -999
 		table.clear(chimneySkip)
 		table.clear(boxSkip)
 		setStatus("Da reset dem 8 ong khoi & cooldown hop qua!")
@@ -9352,9 +9524,12 @@ do local _ok, _err = pcall(function()
 		local sc = scanWorld(true)
 		local cNum, sNum = getXmasInventory(true)
 		local mobValid = findFestiveMob(false, false)
+		local npPos, npName = findNorthPolePos()
+		local islands = getPatrolIslands()
 		local lines = {
-			("Lv.%d | Candy:%d | Stockings:%d | Chimneys:%d | Gifts:%d | Santa:%s | Elf:%s"):format(
-				getMyLevel(), cNum, sNum, #sc.chimneys, #sc.boxes,
+			("Lv.%d | Candy:%d | Stockings:%d | NP:%s | Islands:%d | Chimneys:%d | Gifts:%d | Santa:%s | Elf:%s"):format(
+				getMyLevel(), cNum, sNum, tostring(npName or "none"), #islands,
+				#sc.chimneys, #sc.boxes,
 				sc.santa and sc.santa.Name or "none",
 				mobValid and mobValid.Name or "none"
 			)
@@ -9364,6 +9539,17 @@ do local _ok, _err = pcall(function()
 		end
 		for i = 1, math.min(5, #sc.boxes) do
 			table.insert(lines, "GIFT: " .. sc.boxes[i].inst:GetFullName())
+		end
+		local enemies = workspace:FindFirstChild("Enemies")
+		if enemies then
+			local cnt = 0
+			for _, m in ipairs(enemies:GetChildren()) do
+				cnt += 1
+				if cnt <= 5 then
+					local h = m:FindFirstChildOfClass("Humanoid")
+					table.insert(lines, "ENEMY: " .. m.Name .. " | Disp=" .. tostring(h and h.DisplayName or ""))
+				end
+			end
 		end
 		local txt = table.concat(lines, "\n")
 		if type(setclipboard) == "function" then pcall(setclipboard, txt) end
