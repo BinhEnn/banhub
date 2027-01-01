@@ -8509,6 +8509,7 @@ do local _ok, _err = pcall(function()
 		claimXmasPresent = true,
 		strictLevel100 = true,      -- Quy tac Wiki: [Elf] thuong phai chenh <= 100 cap
 		autoResetStockings = false, -- Dung 10 Christmas Stockings gap Santa de reset 8 luot ong khoi
+		patrolIslands = false,      -- Tat mac dinh de KHONG bay ra bien linh tinh khi het hop
 		esp = false,
 		-- Trang thai giao qua ong khoi
 		holdingGifts = false,
@@ -8714,185 +8715,135 @@ do local _ok, _err = pcall(function()
 		return false
 	end
 
-	-- Quet SIEU NHE (<1ms, KHONG quet toan bo workspace:GetDescendants -> 0 lag!)
-	local Scan = { at = -100, chimneyAt = -100, candies = {}, boxes = {}, chimneys = {}, santa = nil, treeElf = nil }
-	local function scanChimneysLight(force)
-		local now = os.clock()
-		if not force and (now - Scan.chimneyAt) < 18 and #Scan.chimneys > 0 then
-			return Scan.chimneys
-		end
-		local hrp = getHRP()
-		local npModel = findNorthPoleMapModel()
-		-- Neu dang o gan North Pole ma chua thay ten trong Map, chon model Map gan nhat trong 700 stud
-		if not npModel and hrp then
-			local npPos = findNorthPolePos()
-			if npPos and (npPos - hrp.Position).Magnitude < 1200 then
-				local map = workspace:FindFirstChild("Map")
-				if map then
-					local bd = 900
-					for _, m in ipairs(map:GetChildren()) do
-						local ok, cf = pcall(function() return m:GetPivot() end)
-						if ok and typeof(cf) == "CFrame" then
-							local d = (cf.Position - npPos).Magnitude
-							if d < bd then bd, npModel = d, m end
-						end
-					end
-				end
-			end
-		end
-		if not npModel then
-			Scan.chimneys = {}
-			return Scan.chimneys
-		end
+	-- Quet CHUAN 100% DUONG DAN THAT BLOX FRUITS v31.0.3 (<0.1ms, 0 LAG, 0 QUET NHAM!)
+	-- Nguon that: CollectionService("ChristmasChimneyMouth", "HolidayRewardSpill", "ChristmasGiftMob", "ChristmasIndoors")
+	--             Workspace.ChristmasGiftBoxes, Workspace.ChristmasHandoff, Workspace.ChristmasTalkRings, Workspace.PresentPad, Workspace.NPCs["Santa Claus"]
+	local Scan = { at = -100, candies = {}, boxes = {}, chimneys = {}, santa = nil, giftPile = nil, treeElf = nil, presentPad = nil }
 
-		Scan.chimneyAt = now
-		local chimneys = {}
-		local seenCh = {}
-		local steps = 0
-		pcall(function()
-			for _, d in ipairs(npModel:GetDescendants()) do
-				steps += 1
-				if steps % 350 == 0 then task.wait() end -- Chia nho frame -> KHONG BAO GIO giat/lag!
-				local cls = d.ClassName
-				if cls == "ProximityPrompt" and d.Enabled then
-					local p = firstPart(d)
-					if p and isAboveWater(p.Position) and not seenCh[p] then
-						local info = d.Name .. " " .. tostring(d.ActionText or "") .. " " .. tostring(d.ObjectText or "")
-							.. " " .. tostring(d.Parent and d.Parent.Name or "")
-						if hasAnyKeyword(info, CHIMNEY_KW) then
-							seenCh[p] = true
-							table.insert(chimneys, { inst = d.Parent, part = p, prompt = d, glowing = true })
-						end
-					end
-				elseif cls == "Model" or cls == "Part" or cls == "MeshPart" or cls == "UnionOperation" then
-					local ln = d.Name:lower()
-					if hasAnyKeyword(ln, CHIMNEY_KW) then
-						local p = firstPart(d)
-						if p and isAboveWater(p.Position) and not seenCh[p] then
-							local pr = d:FindFirstChildWhichIsA("ProximityPrompt", true)
-							local tc = d:FindFirstChildWhichIsA("TouchTransmitter", true)
-							local smoke = d:FindFirstChildWhichIsA("ParticleEmitter", true) or d:FindFirstChildWhichIsA("Smoke", true)
-							local light = d:FindFirstChildWhichIsA("PointLight", true) or d:FindFirstChildWhichIsA("Highlight", true)
-							local glowing = (smoke ~= nil and smoke.Enabled) or (light ~= nil and light.Enabled) or (pr ~= nil and pr.Enabled)
-							if glowing or tc or pr or p.Size.Y <= 25 then
-								seenCh[p] = true
-								table.insert(chimneys, { inst = d, part = p, prompt = pr, glowing = glowing })
-							end
-						end
-					end
-				end
+	local function getChimneyElfPositions()
+		local pts = {}
+		local ce = workspace:FindFirstChild("ChimneyElves")
+		if ce then
+			for _, e in ipairs(ce:GetChildren()) do
+				local p = instPos(e)
+				if p then table.insert(pts, p) end
 			end
-		end)
-		Scan.chimneys = chimneys
-		return chimneys
+		end
+		return pts
 	end
 
 	local function scanWorld(force)
 		local now = os.clock()
-		if not force and (now - Scan.at) < 3 then return Scan end
+		if not force and (now - Scan.at) < 1.5 then return Scan end
 		Scan.at = now
-		local candies, boxes = {}, {}
-		local santa, treeElf = nil, nil
-		local seenBox = {}
+		local candies, boxes, chimneys = {}, {}, {}
+		local santa, giftPile, treeElf, presentPad = nil, nil, nil, nil
 
-		-- 1. NPC Santa Claus & Tree Elf (chi quet workspace.NPCs -> ~30 item, 0.03ms)
+		-- 1. NPC Santa Claus & Tree Elf (Workspace.NPCs -> ~0.02ms)
 		pcall(function()
 			local npcs = workspace:FindFirstChild("NPCs")
 			if npcs then
-				for _, n in ipairs(npcs:GetChildren()) do
-					local ln = n.Name:lower()
-					if not santa and ln:find("santa", 1, true) then santa = n end
-					if not treeElf and (ln:find("tree elf", 1, true) or ln:find("treeelf", 1, true)) then treeElf = n end
+				santa = npcs:FindFirstChild("Santa Claus")
+				treeElf = npcs:FindFirstChild("Tree Elf")
+				if not santa or not treeElf then
+					for _, n in ipairs(npcs:GetChildren()) do
+						local ln = n.Name:lower()
+						if not santa and ln == "santa claus" then santa = n end
+						if not treeElf and ln:find("tree elf", 1, true) then treeElf = n end
+					end
 				end
 			end
 		end)
 
-		-- 2. Candy roi & Hop Qua (chi quet nong trong cac folder nho -> <0.3ms, 0 lag!)
-		local function inspectShallow(d)
-			local cls = d.ClassName
-			if cls ~= "Model" and cls ~= "Part" and cls ~= "MeshPart" and cls ~= "Tool" and cls ~= "UnionOperation" then return end
-			local ln = d.Name:lower()
-			if not santa and cls == "Model" and ln:find("santa", 1, true) and (ln:find("claus", 1, true) or d:FindFirstChildOfClass("Humanoid")) then
-				santa = d
-				return
-			end
-			if ln == "candy" or ln == "candy drop" or ln == "candies" or ln == "candy cane" then
-				local p = firstPart(d)
-				if p and isAboveWater(p.Position) and p.Size.Magnitude <= 20 and p.Transparency < 0.99 then
-					table.insert(candies, d)
-				end
-				return
-			end
-			if not ln:find("goon", 1, true)
-				and (ln:find("gift", 1, true) or ln:find("present", 1, true) or ln:find("stocking", 1, true) or ln:find("christmasbox", 1, true) or ln:find("xmasbox", 1, true)) then
-				local p = firstPart(d)
-				if p and isAboveWater(p.Position) and not seenBox[p] and p.Size.Magnitude <= 26 and p.Transparency < 0.99 then
-					local hum = (cls == "Model") and d:FindFirstChildOfClass("Humanoid") or nil
-					if not hum or hum.Health > 0 then
-						local pr = d:FindFirstChildWhichIsA("ProximityPrompt", true)
-						local cd = d:FindFirstChildWhichIsA("ClickDetector", true)
-						local tc = d:FindFirstChildWhichIsA("TouchTransmitter", true)
-						local hl = d:FindFirstChildWhichIsA("Highlight", true)
-						if hum or (pr and pr.Enabled) or cd or tc or hl then
-							seenBox[p] = true
-							table.insert(boxes, { inst = d, part = p, hum = hum, hasHighlight = (hl ~= nil) })
-						end
-					end
-				end
-			end
-		end
-
+		-- 2. SantasGiftPile & PresentPad (chinh xac tuyet doi)
 		pcall(function()
-			local containers = { workspace }
-			local wo = workspace:FindFirstChild("_WorldOrigin")
-			if wo then table.insert(containers, wo) end
-			local en = workspace:FindFirstChild("Enemies")
-			if en then table.insert(containers, en) end
-			local cm = workspace:FindFirstChild("ChestModels")
-			if cm then table.insert(containers, cm) end
-			for _, cont in ipairs(containers) do
-				for _, child in ipairs(cont:GetChildren()) do
-					inspectShallow(child)
-					if child:IsA("Folder") and child.Name ~= "Map" and child.Name ~= "Characters" then
-						for _, sub in ipairs(child:GetChildren()) do
-							inspectShallow(sub)
-						end
-					end
+			local ev = CollectionService:GetTagged("Christmas Event")
+			for _, o in ipairs(ev) do
+				if o.Name == "SantasGiftPile" and o:IsDescendantOf(workspace) then
+					giftPile = o
+					break
 				end
 			end
+			if not giftPile then
+				local map = workspace:FindFirstChild("Map")
+				local cc = map and map:FindFirstChild("CandyCane")
+				local ce = cc and cc:FindFirstChild("ChristmasEvent")
+				giftPile = ce and ce:FindFirstChild("SantasGiftPile") or nil
+			end
+			presentPad = workspace:FindFirstChild("PresentPad")
 		end)
 
-		-- 3. Quet nhanh vat the trong ban kinh 180 stud quanh nguoi choi (C++ Spatial Query -> 0.05ms)
+		-- 3. Candy / Phan thuong roi (Tag HolidayRewardSpill + ChristmasGiftSacks)
 		pcall(function()
-			local hrp = getHRP()
-			if hrp and workspace.GetPartBoundsInRadius then
-				local parts = workspace:GetPartBoundsInRadius(hrp.Position, 180)
-				for _, p in ipairs(parts) do
-					if p:IsA("BasePart") and isAboveWater(p.Position) and not seenBox[p] then
-						local host = (p.Parent and p.Parent:IsA("Model") and p.Parent ~= workspace) and p.Parent or p
-						if host ~= player.Character and not host:FindFirstChildOfClass("Humanoid") then
-							local ln = host.Name:lower()
-							if (ln:find("gift", 1, true) or ln:find("present", 1, true)) and not ln:find("goon", 1, true) and p.Size.Magnitude <= 22 then
-								local pr = host:FindFirstChildWhichIsA("ProximityPrompt", true)
-								local tc = host:FindFirstChildWhichIsA("TouchTransmitter", true)
-								local hl = host:FindFirstChildWhichIsA("Highlight", true)
-								if (pr and pr.Enabled) or tc or hl then
-									seenBox[p] = true
-									table.insert(boxes, { inst = host, part = p, hum = nil, hasHighlight = (hl ~= nil) })
-								end
-							end
+			for _, o in ipairs(CollectionService:GetTagged("HolidayRewardSpill")) do
+				if o and o:IsDescendantOf(workspace) then
+					local p = firstPart(o)
+					if p and isAboveWater(p.Position) then
+						table.insert(candies, o)
+					end
+				end
+			end
+		end)
+
+		-- 4. HOP QUA THAT: Workspace.ChristmasGiftBoxes (KHONG bao gio quet nham do trang tri Gifts1..6!)
+		pcall(function()
+			local folder = workspace:FindFirstChild("ChristmasGiftBoxes")
+			if folder then
+				for _, child in ipairs(folder:GetChildren()) do
+					local target = child:FindFirstChild("GiftBox") or child
+					local p = firstPart(target) or firstPart(child)
+					if p and p:IsDescendantOf(workspace) and isAboveWater(p.Position) then
+						local hum = child:FindFirstChildOfClass("Humanoid") or target:FindFirstChildOfClass("Humanoid")
+						if not hum or hum.Health > 0 then
+							table.insert(boxes, {
+								inst = child,
+								inner = target,
+								part = p,
+								hum = hum,
+								hasHighlight = (child:FindFirstChildWhichIsA("Highlight", true) ~= nil),
+							})
 						end
 					end
 				end
 			end
 		end)
 
-		-- 4. Quet ong khoi nhe (chi trong model North Pole, cache 18s)
-		if CandyCfg.farmChimney or CandyCfg.esp or force then
-			scanChimneysLight(force)
-		end
+		-- 5. ONG KHOI THAT: CollectionService:GetTagged("ChristmasChimneyMouth") (17 mieng ong khoi chuan 100%!)
+		pcall(function()
+			local elfPts = getChimneyElfPositions()
+			local mouths = CollectionService:GetTagged("ChristmasChimneyMouth")
+			for _, mouth in ipairs(mouths) do
+				if mouth and mouth:IsA("BasePart") and mouth:IsDescendantOf(workspace) and isAboveWater(mouth.Position) then
+					local host = mouth.Parent or mouth
+					local hasElfNear = false
+					for _, ep in ipairs(elfPts) do
+						if (Vector3.new(ep.X, 0, ep.Z) - Vector3.new(mouth.Position.X, 0, mouth.Position.Z)).Magnitude < 16 then
+							hasElfNear = true
+							break
+						end
+					end
+					local pr = mouth:FindFirstChildWhichIsA("ProximityPrompt", true) or host:FindFirstChildWhichIsA("ProximityPrompt", true)
+					local smoke = mouth:FindFirstChildWhichIsA("ParticleEmitter", true) or host:FindFirstChildWhichIsA("ParticleEmitter", true)
+					local light = mouth:FindFirstChildWhichIsA("PointLight", true) or host:FindFirstChildWhichIsA("PointLight", true)
+					local hl = mouth:FindFirstChildWhichIsA("Highlight", true) or host:FindFirstChildWhichIsA("Highlight", true)
+					local glowing = hasElfNear
+						or (pr ~= nil and pr.Enabled)
+						or (smoke ~= nil and smoke.Enabled)
+						or (light ~= nil and light.Enabled)
+						or (hl ~= nil and hl.Enabled)
+					table.insert(chimneys, {
+						inst = host,
+						part = mouth, -- chinh xac la Part Mouth!
+						prompt = pr,
+						glowing = glowing,
+						hasElf = hasElfNear,
+					})
+				end
+			end
+		end)
 
-		Scan.candies, Scan.boxes, Scan.santa, Scan.treeElf = candies, boxes, santa, treeElf
+		Scan.candies, Scan.boxes, Scan.chimneys = candies, boxes, chimneys
+		Scan.santa, Scan.giftPile, Scan.treeElf, Scan.presentPad = santa, giftPile, treeElf, presentPad
 		return Scan
 	end
 
@@ -8968,6 +8919,22 @@ do local _ok, _err = pcall(function()
 	local function findFestiveMob(onlySpecialOrAmbush, ignoreLevelRule)
 		local hrp = getHRP()
 		if not hrp then return nil end
+
+		-- 1. Uu tien tuyet doi: Quai chui ra tu Hop Qua (CollectionService Tag "ChristmasGiftMob")
+		local bestGiftMob, bdGift
+		pcall(function()
+			for _, m in ipairs(CollectionService:GetTagged("ChristmasGiftMob")) do
+				if m and m:IsA("Model") and m:IsDescendantOf(workspace) then
+					local h, r = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
+					if h and r and h.Health > 0 then
+						local d = (r.Position - hrp.Position).Magnitude
+						if not bdGift or d < bdGift then bestGiftMob, bdGift = m, d end
+					end
+				end
+			end
+		end)
+		if bestGiftMob then return bestGiftMob end
+
 		local enemies = workspace:FindFirstChild("Enemies")
 		if not enemies then return nil end
 
@@ -9060,14 +9027,58 @@ do local _ok, _err = pcall(function()
 		end
 	end
 
-	-- Tuong tac ben trong nha sau khi roi xuong ong khoi (dung GetPartBoundsInRadius -> 0.05ms, 0 lag!)
+	-- Kiem tra xem da dang o trong nha ong khoi (ChristmasIndoors / ChristmasHandoff / ChristmasTalkRings)
+	local function isCurrentlyIndoors()
+		local indoors = CollectionService:GetTagged("ChristmasIndoors")
+		if #indoors > 0 then return true end
+		local ho = workspace:FindFirstChild("ChristmasHandoff")
+		if ho and #ho:GetChildren() > 0 then return true end
+		local tr = workspace:FindFirstChild("ChristmasTalkRings")
+		if tr and #tr:GetChildren() > 0 then return true end
+		return false
+	end
+
+	-- Tuong tac giao qua ben trong nha ong khoi (Workspace.ChristmasHandoff + Workspace.ChristmasTalkRings + Prompt)
 	local function doInteriorChimneyTasks(radius)
 		local hrp = getHRP()
 		if not hrp then return 0 end
 		local count = 0
-		local rad = radius or 70
+
+		-- 1. Uu tien di thang vao vong giao qua that: Workspace.ChristmasHandoff & Workspace.ChristmasTalkRings
+		local ringFolders = {
+			workspace:FindFirstChild("ChristmasHandoff"),
+			workspace:FindFirstChild("ChristmasTalkRings"),
+		}
+		for _, folder in ipairs(ringFolders) do
+			if folder then
+				for _, item in ipairs(folder:GetChildren()) do
+					if not ExtraFarm.candy then break end
+					local p = firstPart(item)
+					if p and p:IsDescendantOf(workspace) then
+						local curHrp = getHRP()
+						if curHrp then
+							curHrp.CFrame = CFrame.new(p.Position + Vector3.new(0, 3, 0))
+							curHrp.AssemblyLinearVelocity = Vector3.zero
+						end
+						ExtraFarm.fireTouch(p)
+						interactInst(item)
+						pcall(function()
+							VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+							task.wait(0.25)
+							VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+						end)
+						count += 1
+						task.wait(0.45)
+					end
+				end
+			end
+		end
+
+		-- 2. Quet nhanh Prompt / Fireplace trong ban kinh gan (0.05ms)
 		pcall(function()
-			local parts = workspace.GetPartBoundsInRadius and workspace:GetPartBoundsInRadius(hrp.Position, rad) or {}
+			local curHrp = getHRP()
+			if not curHrp then return end
+			local parts = workspace.GetPartBoundsInRadius and workspace:GetPartBoundsInRadius(curHrp.Position, radius or 75) or {}
 			local seenPrompt = {}
 			local exitPart = nil
 			for _, p in ipairs(parts) do
@@ -9077,28 +9088,18 @@ do local _ok, _err = pcall(function()
 					if not exitPart and (ln:find("fireplace", 1, true) or ln:find("exit", 1, true)) then
 						exitPart = p
 					end
-					-- Tim ProximityPrompt / ClickDetector gan vong trang giao qua
 					local pr = p:FindFirstChildWhichIsA("ProximityPrompt", true)
 						or (p.Parent and p.Parent:FindFirstChildOfClass("ProximityPrompt"))
 					if pr and pr.Enabled and not seenPrompt[pr] then
 						seenPrompt[pr] = true
-						local pos = p.Position
-						hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
-						task.wait(0.18)
+						curHrp.CFrame = CFrame.new(p.Position + Vector3.new(0, 3, 0))
+						task.wait(0.15)
 						ExtraFarm.firePrompt(pr)
 						count += 1
 						task.wait(0.35)
 					end
-					local cd = p:FindFirstChildWhichIsA("ClickDetector", true)
-					if cd and not seenPrompt[cd] then
-						seenPrompt[cd] = true
-						ExtraFarm.fireClick(cd)
-						count += 1
-						task.wait(0.2)
-					end
 				end
 			end
-			-- Neu chua kich hoat prompt nao, thu nhan phim E tai cho (cho vong trang)
 			if count == 0 then
 				pcall(function()
 					VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
@@ -9106,7 +9107,6 @@ do local _ok, _err = pcall(function()
 					VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
 				end)
 			end
-			-- Di vao lo suoi (fireplace) de thoat ra mai nha neu dang o trong phong
 			if exitPart and exitPart.Parent then
 				task.wait(0.4)
 				local hrpNow = getHRP()
@@ -9120,9 +9120,20 @@ do local _ok, _err = pcall(function()
 		return count
 	end
 
-	-- Giao qua ong khoi cho Santa Claus o North Pole (Tat BanFloat + Noclip khi tha nguoi vao ong khoi de chui vao that!)
+	-- Giao qua ong khoi cho Santa Claus o North Pole (chuan ChristmasChimneyMouth + SantasGiftPile + ChristmasHandoff!)
 	local function doGiftDelivery(hrp)
 		local now = os.clock()
+
+		-- Neu dang o trong nha ong khoi -> lam xong vong giao qua ngay!
+		if isCurrentlyIndoors() then
+			setStatus("Auto Candy: dang trong nha -> giao qua vong trang...")
+			setFloat(false)
+			setSolidCollision(true)
+			doInteriorChimneyTasks(80)
+			setSolidCollision(false)
+			setFloat(true)
+			return true
+		end
 
 		-- Het 8 luot -> kiem tra Auto Reset bang 10 Christmas Stockings
 		if now < (CandyCfg.deliveryResetAt or 0) then
@@ -9149,20 +9160,34 @@ do local _ok, _err = pcall(function()
 			return false
 		end
 
-		-- Nhan tui qua tu Santa Claus (neu co Santa trong map va chua nhan)
-		if Scan.santa and Scan.santa.Parent and not CandyCfg.holdingGifts then
-			local spos = instPos(Scan.santa)
+		-- Kiem tra tui qua (Tag ChristmasGiftSack hoac tuong tac Santa Claus + SantasGiftPile)
+		local sacks = CollectionService:GetTagged("ChristmasGiftSack")
+		if #sacks > 0 then CandyCfg.holdingGifts = true end
+
+		local santaTarget = Scan.giftPile or Scan.santa
+		if santaTarget and santaTarget.Parent and not CandyCfg.holdingGifts then
+			local spos = instPos(santaTarget)
 			if spos then
 				if (spos - hrp.Position).Magnitude > 14 then
-					setStatus("Auto Candy: bay toi Santa Claus (North Pole)...")
+					setStatus("Auto Candy: bay toi Santa Claus / SantasGiftPile...")
 					moveTo(safeFlyCF(spos, 4))
 					return true
 				end
-				setStatus("Auto Candy: nhan 8 luot giao qua tu Santa Claus...")
-				if not interactInst(Scan.santa) then
+				setStatus("Auto Candy: nhan tui qua tu Santa Claus...")
+				if Scan.santa then
+					interactInst(Scan.santa)
 					local sp = firstPart(Scan.santa)
 					if sp then ExtraFarm.fireTouch(sp) end
 				end
+				if Scan.giftPile then
+					interactInst(Scan.giftPile)
+					local gp = firstPart(Scan.giftPile)
+					if gp then ExtraFarm.fireTouch(gp) end
+				end
+				pcall(function()
+					local rf = NetFolder and NetFolder:FindFirstChild("RF/InteractChristmasNPC")
+					if rf then rf:InvokeServer("Santa Claus") end
+				end)
 				task.wait(0.85)
 				CandyCfg.holdingGifts = true
 				CandyCfg.deliveryCount = 0
@@ -9177,27 +9202,27 @@ do local _ok, _err = pcall(function()
 			return false
 		end
 
-		-- Chon ong khoi uu tien: dang phat sang / co khoi / co prompt -> gan nhat
-		local best, bestPos, bd, bestGlow
+		-- Chon mieng ong khoi that (ChristmasChimneyMouth): uu tien co Elf / sang -> gan nhat
+		local best, bestPos, bd, bestScore
 		for _, ch in ipairs(Scan.chimneys) do
 			if ch.part and ch.part.Parent and isAboveWater(ch.part.Position) and not (chimneySkip[ch.part] and now < chimneySkip[ch.part]) then
 				local pos = ch.part.Position
 				local d = (pos - hrp.Position).Magnitude
-				if not best or (ch.glowing and not bestGlow) or (ch.glowing == bestGlow and d < bd) then
-					best, bestPos, bd, bestGlow = ch, pos, d, ch.glowing
+				local score = (ch.hasElf and 2 or 0) + (ch.glowing and 1 or 0)
+				if not best or score > bestScore or (score == bestScore and d < bd) then
+					best, bestPos, bd, bestScore = ch, pos, d, score
 				end
 			end
 		end
 		if not best or not bestPos then return false end
 
-		setStatus(("Auto Candy: chui ong khoi (%d/8) [%s]..."):format(CandyCfg.deliveryCount + 1, best.inst.Name))
-		-- 1. Bay muot den phia tren mieng ong khoi (tinh theo chieu cao that cua ong khoi)
-		local topY = math.max(bestPos.Y + (best.part.Size.Y * 0.5) + 3.5, 32)
-		local topPos = Vector3.new(bestPos.X, topY, bestPos.Z)
+		setStatus(("Auto Candy: chui mieng ong khoi (%d/8)..."):format(CandyCfg.deliveryCount + 1))
+		-- 1. Bay muot den ngay tren mieng ong khoi (best.part chinh la Mouth!)
+		local topPos = Vector3.new(bestPos.X, math.max(bestPos.Y + 3, 28), bestPos.Z)
 		moveTo(CFrame.new(topPos + Vector3.new(0, 8, 0)))
 		if not ExtraFarm.candy then return true end
 
-		-- 2. TAM TAT BanFloat & Noclip de trong luc keo nhan vat roi THANG vao mieng ong khoi (khong lo lung, khong xuyen san xuong nuoc!)
+		-- 2. Tat BanFloat & Noclip de roi THANG vao Mouth trigger (khong lo lung, khong xuyen xuong bien!)
 		local hrp2 = getHRP()
 		if hrp2 and best.part.Parent then
 			hrp2.CFrame = CFrame.new(topPos)
@@ -9209,58 +9234,55 @@ do local _ok, _err = pcall(function()
 			if best.prompt and best.prompt.Enabled then ExtraFarm.firePrompt(best.prompt) end
 			interactInst(best.inst)
 
-			-- Cho roi xuong ong khoi / teleport vao trong nha (toi da 2.2s)
-			local enteredInterior = false
+			-- Cho roi vao ong khoi / kich hoat ChristmasIndoors (toi da 2.1s)
+			local entered = false
 			for _ = 1, 14 do
 				if not ExtraFarm.candy then break end
 				task.wait(0.15)
 				local curHrp = getHRP()
 				if not curHrp then break end
-				-- Chan roi xuong nuoc neu ong khoi bi lech
+				if isCurrentlyIndoors() or (curHrp.Position - topPos).Magnitude > 22 then
+					entered = true
+					break
+				end
+				-- Kich hoat lai fireTouch vao Mouth khi dang roi
+				ExtraFarm.fireTouch(best.part)
 				if not onSubmerged() and curHrp.Position.Y < 14 then
-					curHrp.CFrame = CFrame.new(topPos + Vector3.new(0, 12, 0))
+					curHrp.CFrame = CFrame.new(topPos + Vector3.new(0, 10, 0))
 					curHrp.AssemblyLinearVelocity = Vector3.zero
 					break
 				end
-				if (curHrp.Position - topPos).Magnitude > 22 then
-					enteredInterior = true
-					break
-				end
 			end
 
-			-- 3. Neu da vao trong nha (hoac o mieng ong khoi), kich hoat vong trang giao qua + lo suoi thoat
-			if ExtraFarm.candy then
-				if enteredInterior then
-					setStatus("Auto Candy: da vao trong nha -> giao qua vong trang...")
-					task.wait(0.35)
-				end
-				doInteriorChimneyTasks(75)
+			if ExtraFarm.candy and entered then
+				setStatus("Auto Candy: da vao trong nha -> giao qua vong trang!")
+				task.wait(0.35)
+				doInteriorChimneyTasks(80)
 			end
 
-			-- 4. Bat lai Float & Noclip an toan, nhac cao tren mai nha truoc khi bay tiep
 			setSolidCollision(false)
 			setFloat(true)
 			local exitHrp = getHRP()
 			if exitHrp and not onSubmerged() and exitHrp.Position.Y < 35 then
-				exitHrp.CFrame = CFrame.new(exitHrp.Position.X, 48, exitHrp.Position.Z)
+				exitHrp.CFrame = CFrame.new(exitHrp.Position.X, 50, exitHrp.Position.Z)
 				exitHrp.AssemblyLinearVelocity = Vector3.zero
 			end
 		end
 
-		chimneySkip[best.part] = os.clock() + 50
+		chimneySkip[best.part] = os.clock() + 55
 		CandyCfg.deliveryCount += 1
 		CandyCfg.chimneysDone += 1
 		return true
 	end
 
-	-- Dap / Mo Hop Qua Giang Sinh (Gift Box — an toan do cao tren mat nuoc)
+	-- Dap Hop Qua That: Workspace.ChristmasGiftBoxes.ChristmasGiftBox
 	local function doGiftBox(boxEntry)
 		if not boxEntry or not boxEntry.part or not boxEntry.part.Parent or not isAboveWater(boxEntry.part.Position) then return false end
 		local bpos = boxEntry.part.Position
 		CandyCfg.boxTargetPos = bpos
 		CandyCfg.boxTargetAt = os.clock()
 		setStatus("Auto Candy: bay toi Hop Qua [" .. boxEntry.inst.Name .. "]...")
-		moveTo(safeFlyCF(bpos, 5))
+		moveTo(safeFlyCF(bpos, 4))
 		if not ExtraFarm.candy then return true end
 
 		if boxEntry.hum and boxEntry.hum.Health > 0 then
@@ -9268,16 +9290,40 @@ do local _ok, _err = pcall(function()
 				stopCheck = function() return not ExtraFarm.candy end,
 			})
 		else
+			-- Dap bang Melee + RegAttack/RegHit + VirtualUser + Touch + Prompt cho toi khi hop vo!
+			equip("Melee")
 			interactInst(boxEntry.inst)
-			if boxEntry.part.Parent then
-				hitPartUntilGone(boxEntry.part, 5)
+			local targetObj = boxEntry.inner or boxEntry.inst
+			for _ = 1, 12 do
+				if not ExtraFarm.candy or not boxEntry.inst.Parent or not boxEntry.part.Parent then break end
+				local curHrp = getHRP()
+				if curHrp then
+					local pNow = boxEntry.part.Position
+					curHrp.CFrame = CFrame.new(pNow + Vector3.new(0, 4, 3), pNow)
+					curHrp.AssemblyLinearVelocity = Vector3.zero
+				end
+				if RegAttack and RegHit then
+					pcall(function()
+						RegAttack:FireServer(0.4)
+						RegHit:FireServer(boxEntry.part, { { targetObj, boxEntry.part } })
+					end)
+				end
+				pcall(function()
+					local tool = player.Character and player.Character:FindFirstChildOfClass("Tool")
+					if tool then tool:Activate() end
+					VirtualUser:CaptureController()
+					VirtualUser:ClickButton1(Vector2.new())
+				end)
 				ExtraFarm.fireTouch(boxEntry.part)
+				interactInst(boxEntry.inst)
+				task.wait(0.22)
 			end
 		end
 
-		boxSkip[boxEntry.part] = os.clock() + 20
+		boxSkip[boxEntry.part] = os.clock() + 18
 		CandyCfg.giftsBroken += 1
-		task.wait(0.3)
+		task.wait(0.35)
+		scanWorld(true) -- Quet ngay HolidayRewardSpill & ChristmasGiftMob vua roi/chui ra!
 		return true
 	end
 
@@ -9440,26 +9486,30 @@ do local _ok, _err = pcall(function()
 			end
 		end
 
-		-- 7. Bay tuan tra cac dao dat lien (NPC_POS, Y >= 85 -> KHONG BAO GIO xuong nuoc, 0 lag!)
-		local islands = getPatrolIslands()
-		if #islands > 0 then
-			CandyCfg.patrolIdx = ((CandyCfg.patrolIdx or 0) % #islands) + 1
-			local targetIsl = islands[CandyCfg.patrolIdx]
-			if targetIsl and targetIsl.pos then
-				setStatus(("Auto Candy: tuan tra dao [%s] (%d/%d)..."):format(
-					targetIsl.name, CandyCfg.patrolIdx, #islands
-				))
-				moveTo(safeFlyCF(targetIsl.pos, 75))
-				if not ExtraFarm.candy then return end
-				task.wait(0.8)
-				scanWorld(true)
-				return
+		-- 7. Chi bay tuan tra dao khi bat tuy chon (tranh bay ra bien linh tinh!)
+		if CandyCfg.patrolIslands then
+			local islands = getPatrolIslands()
+			if #islands > 0 then
+				CandyCfg.patrolIdx = ((CandyCfg.patrolIdx or 0) % #islands) + 1
+				local targetIsl = islands[CandyCfg.patrolIdx]
+				if targetIsl and targetIsl.pos then
+					setStatus(("Auto Candy: tuan tra dao [%s] (%d/%d)..."):format(
+						targetIsl.name, CandyCfg.patrolIdx, #islands
+					))
+					moveTo(safeFlyCF(targetIsl.pos, 75))
+					if not ExtraFarm.candy then return end
+					task.wait(0.8)
+					scanWorld(true)
+					return
+				end
 			end
 		end
 
 		local cNum, sNum = getXmasInventory(false)
-		setStatus(("Auto Candy (Lv.%d | %d Candy | %d Stockings): cho Ong khoi / Gift / [Elf]..."):format(getMyLevel(), cNum, sNum))
-		task.wait(1.5)
+		setStatus(("Auto Candy (Lv.%d | %d Candy | %d Stockings | Gift:%d | OngKhoi:%d): cho spawn..."):format(
+			getMyLevel(), cNum, sNum, #sc.boxes, #sc.chimneys
+		))
+		task.wait(1.2)
 	end
 
 	-- ---- Auto Roll Trai (Gacha thuong + Festive Gacha bang Candy) ----
@@ -9588,12 +9638,15 @@ do local _ok, _err = pcall(function()
 	makeToggle(shopPage, "  + Tu Doi 10 Stockings Reset 8 Ong Khoi", false, function(on)
 		CandyCfg.autoResetStockings = on
 	end, 907)
+	makeToggle(shopPage, "  + Tu Bay Tuan Tra Dao (khi het hop)", false, function(on)
+		CandyCfg.patrolIslands = on
+	end, 908)
 	makeToggle(shopPage, "ESP 3 Mau (Do: Ong khoi | Vang: Gift | Xanh: Elf)", false, function(on)
 		CandyCfg.esp = on
 		if on then refreshCandyESP() else clearCandyESP() end
-	end, 908)
+	end, 909)
 
-	local xmasRow1 = makeRow2(shopPage, 909)
+	local xmasRow1 = makeRow2(shopPage, 910)
 	local btnSanta = makeButton("Bay toi Santa Claus", xmasRow1)
 	btnSanta.MouseButton1Click:Connect(function()
 		task.spawn(function()
@@ -9661,7 +9714,7 @@ do local _ok, _err = pcall(function()
 		end)
 	end)
 
-	local xmasRow2 = makeRow2(shopPage, 910)
+	local xmasRow2 = makeRow2(shopPage, 911)
 	local btnResetCh = makeButton("Reset Dem 8 Ong Khoi", xmasRow2)
 	btnResetCh.MouseButton1Click:Connect(function()
 		CandyCfg.holdingGifts = false
@@ -9712,7 +9765,7 @@ do local _ok, _err = pcall(function()
 	makeToggle(shopPage, "Auto Roll Trai (Gacha thuong + Festive Candy)", false, function(on)
 		CandyCfg.autoRoll = on
 		if on then setStatus("Auto Roll Trai: bat dau roll Gacha...") end
-	end, 911)
+	end, 912)
 	makeToggle(shopPage, "Tu Cat Trai Vao Ruong (Auto Store)", false, function(on)
 		CandyCfg.autoStore = on
 		FruitCfg.autoStore = on
@@ -9721,7 +9774,7 @@ do local _ok, _err = pcall(function()
 			pcall(function() ExtraFarm._autoStoreToggle.Set(on, true) end)
 		end
 		if on and ExtraFarm._storeAllFruits then task.spawn(ExtraFarm._storeAllFruits) end
-	end, 912)
+	end, 913)
 
 	-- Vong lap Auto Roll Trai + Tu Cat Ruong + ESP 3 mau
 	task.spawn(function()
