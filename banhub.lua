@@ -520,19 +520,19 @@ local RunService = game:GetService("RunService")
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
-local CommF = RS:WaitForChild("Remotes", 15) and RS.Remotes:WaitForChild("CommF_", 15)
+local CommF = (RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("CommF_"))
+	or (RS:WaitForChild("Remotes", 5) and RS.Remotes:WaitForChild("CommF_", 5))
 local QuestData = {}
-do
+-- Nap QuestData o luong nen (KHONG goi require() tren luong chinh -> tranh treo / menu den xi tren JJSploit, Xeno, Solara!)
+task.spawn(function()
 	local okQ, qm = pcall(function()
-		local mod = RS:WaitForChild("Quests", 8)
+		local mod = RS:FindFirstChild("Quests") or RS:WaitForChild("Quests", 5)
 		return mod and require(mod) or nil
 	end)
 	if okQ and type(qm) == "table" then
-		QuestData = qm
-	else
-		warn("[B.an hub] Khong the require(Quests) tren executor nay — dung che do an toan (khong crash menu).")
+		for k, v in pairs(qm) do QuestData[k] = v end
 	end
-end
+end)
 
 -- Tu nhan dien Sea 1 / Sea 2 / Sea 3 (kiem tra ca PlaceId lan ten Map/Locations)
 local function detectSea()
@@ -1199,9 +1199,10 @@ local function useSkills(mob)
 	end
 end
 
-local NetFolder = RS:WaitForChild("Modules", 8) and RS.Modules:WaitForChild("Net", 8)
-local RegAttack = NetFolder and NetFolder:WaitForChild("RE/RegisterAttack", 8)
-local RegHit = NetFolder and NetFolder:WaitForChild("RE/RegisterHit", 8)
+local NetFolder = (RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net"))
+	or (RS:WaitForChild("Modules", 4) and RS.Modules:WaitForChild("Net", 4))
+local RegAttack = NetFolder and (NetFolder:FindFirstChild("RE/RegisterAttack") or NetFolder:WaitForChild("RE/RegisterAttack", 4))
+local RegHit = NetFolder and (NetFolder:FindFirstChild("RE/RegisterHit") or NetFolder:WaitForChild("RE/RegisterHit", 4))
 local function hitPartOf(m)
 	return m:FindFirstChild("ModelHitbox") or m:FindFirstChild("UpperTorso") or m:FindFirstChild("Head")
 		or m:FindFirstChild("HumanoidRootPart")
@@ -2583,10 +2584,15 @@ local RaidList = {
 	raids = { "Flame", "Ice", "Quake", "Light", "Dark", "Spider", "Rumble", "Magma", "Buddha", "Sand" },
 	advancedRaids = { "Dough", "Phoenix" },
 }
-pcall(function()
-	local mod = RS:WaitForChild("Raids", 6)
-	local rl = mod and require(mod) or nil
-	if type(rl) == "table" and type(rl.raids) == "table" then RaidList = rl end
+task.spawn(function()
+	pcall(function()
+		local mod = RS:FindFirstChild("Raids") or RS:WaitForChild("Raids", 5)
+		local rl = mod and require(mod) or nil
+		if type(rl) == "table" and type(rl.raids) == "table" then
+			RaidList.raids = rl.raids
+			RaidList.advancedRaids = rl.advancedRaids or RaidList.advancedRaids
+		end
+	end)
 end)
 local RAID_FRUITS = {}
 for _, f in ipairs(RaidList.raids) do table.insert(RAID_FRUITS, f) end
@@ -3732,9 +3738,11 @@ do local _ok, _err = pcall(function()
 
 	-- Kiem tra trang thai truc tiep tu BonusMomentsController (biet chinh xac Bi mat nao dang Active hay da Completed)
 	local bmCtrl
-	pcall(function()
-		local c = RS:FindFirstChild("Controllers") and RS.Controllers:FindFirstChild("BonusMomentsController")
-		if c then bmCtrl = require(c) end
+	task.spawn(function()
+		pcall(function()
+			local c = RS:FindFirstChild("Controllers") and RS.Controllers:FindFirstChild("BonusMomentsController")
+			if c then bmCtrl = require(c) end
+		end)
 	end)
 	local function getLoadedMoment(key)
 		if not bmCtrl or type(bmCtrl.GetLoadedMoments) ~= "function" then return nil end
@@ -5691,7 +5699,7 @@ local pvpAlive = true
 -- 1. Gun M1 + AimAssist noi bo: boc CombatController.AimAssist & mo rong AimAssistSettings
 local AimAssistMod, origAimAssistGet
 local AimAssistSettingsMod, origAASProfiles
-pcall(function()
+task.spawn(function() pcall(function()
 	local cc = RS:FindFirstChild("Controllers") and RS.Controllers:FindFirstChild("CombatController")
 	local m = cc and cc:FindFirstChild("AimAssist")
 	if m then
@@ -5725,9 +5733,9 @@ pcall(function()
 			solaraAimAssistOK = true
 		end
 	end
-end)
+end) end)
 
-pcall(function()
+task.spawn(function() pcall(function()
 	local mods = RS:FindFirstChild("Modules")
 	local aas = mods and mods:FindFirstChild("AimAssistSettings")
 	if aas then
@@ -5750,7 +5758,7 @@ pcall(function()
 			end
 		end
 	end
-end)
+end) end)
 
 local function syncAimAssistProfiles(enable)
 	if not AimAssistSettingsMod or not origAASProfiles then return end
@@ -5775,7 +5783,7 @@ end
 -- 2. Chieu Z/X/C/V/F: boc TOAN DIEN ReplicatedStorage.Mouse (Hit, Target, UnitRay, Origin, X, Y)
 local RSMouseMod, origMouseMT
 local realMouseHit, realMouseTarget, realMouseX, realMouseY
-pcall(function()
+task.spawn(function() pcall(function()
 	local m = RS:FindFirstChild("Mouse")
 	if m then
 		RSMouseMod = require(m)
@@ -5848,7 +5856,7 @@ pcall(function()
 			solaraMouseOK = true
 		end
 	end
-end)
+end) end)
 
 -- Xoay rieng huong nhan vat (HumanoidRootPart) ve muc tieu, TUYET DOI KHONG xoay Camera
 local function faceTargetNow(pos)
