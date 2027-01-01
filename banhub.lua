@@ -8878,8 +8878,8 @@ do local _ok, _err = pcall(function()
 	local boxSkip = {}
 	local chimneySkip = {}
 
-	-- ---- Quai Le Hoi: [Elf] (±100 cap chuan Wiki) + Present Goon / Runaway Elf / Krampus ----
-	local FESTIVE_PATTERNS = { "elf", "present goon", "runaway", "goon", "gingerbread", "krampus", "festive", "reindeer" }
+	-- ---- Quai Le Hoi: [Elf] (±100 cap chuan Wiki) + Present Goon / Runaway Elf / Thief / Snowman / Guard / Krampus ----
+	local FESTIVE_PATTERNS = { "elf", "present goon", "runaway", "goon", "thief", "snowman", "grinch", "gingerbread", "krampus", "festive", "reindeer" }
 	local function isFestiveMobName(n)
 		local ln = tostring(n or ""):lower()
 		for _, p in ipairs(FESTIVE_PATTERNS) do
@@ -8893,6 +8893,9 @@ do local _ok, _err = pcall(function()
 		return ln:find("runaway", 1, true) ~= nil
 			or ln:find("present goon", 1, true) ~= nil
 			or ln:find("goon", 1, true) ~= nil
+			or ln:find("thief", 1, true) ~= nil
+			or ln:find("snowman", 1, true) ~= nil
+			or ln:find("grinch", 1, true) ~= nil
 			or ln:find("krampus", 1, true) ~= nil
 			or ln:find("boss", 1, true) ~= nil
 	end
@@ -9046,7 +9049,55 @@ do local _ok, _err = pcall(function()
 		return false
 	end
 
-	-- Tuong tac giao qua ben trong nha ong khoi (Workspace.ChristmasHandoff + Workspace.ChristmasTalkRings + giu phim E)
+	-- Tim BAT KY quai nao spawn ben trong phong ong khoi (Guard / Thief / Elf / Snowman — trong ban kinh 115 stud)
+	local function findChimneyRoomEnemy(maxDist)
+		local hrp = getHRP()
+		if not hrp then return nil end
+		local rad = maxDist or 115
+		local best, bd
+		local function checkMob(m)
+			if not m or not m:IsA("Model") or not m:IsDescendantOf(workspace) then return end
+			if m == player.Character then return end
+			local h, r = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
+			if h and r and h.Health > 0 then
+				local d = (r.Position - hrp.Position).Magnitude
+				if d <= rad and (not bd or d < bd) then
+					best, bd = m, d
+				end
+			end
+		end
+		local enemies = workspace:FindFirstChild("Enemies")
+		if enemies then
+			for _, m in ipairs(enemies:GetChildren()) do checkMob(m) end
+		end
+		pcall(function()
+			for _, m in ipairs(CollectionService:GetTagged("ChristmasGiftMob")) do checkMob(m) end
+		end)
+		return best
+	end
+
+	local function clearChimneyRoomEnemies()
+		local killed = 0
+		local t0 = os.clock()
+		while ExtraFarm.candy and (os.clock() - t0) < 35 do
+			local mob = findChimneyRoomEnemy(115)
+			if not mob then break end
+			setSolidCollision(false)
+			setFloat(true)
+			fightMobEx(mob, function() return "Auto Candy (Ong Khoi): danh " .. mob.Name end, mob.Name, {
+				stopCheck = function() return not ExtraFarm.candy end,
+			})
+			killed += 1
+			task.wait(0.25)
+		end
+		if killed > 0 then
+			setFloat(false)
+			setSolidCollision(true)
+		end
+		return killed
+	end
+
+	-- Tuong tac giao qua + DANH QUAI ben trong nha ong khoi (truoc & sau khi dat qua!)
 	local function doInteriorChimneyTasks(radius)
 		local hrp = getHRP()
 		if not hrp then return 0 end
@@ -9060,7 +9111,26 @@ do local _ok, _err = pcall(function()
 			end)
 		end
 
-		-- 1. Uu tien di thang vao vong giao qua that: Workspace.ChristmasHandoff & Workspace.ChristmasTalkRings
+		local function collectRoomSpills()
+			pcall(function()
+				for _, sp in ipairs(CollectionService:GetTagged("HolidayRewardSpill")) do
+					local spPart = firstPart(sp)
+					local curH = getHRP()
+					if spPart and curH and (spPart.Position - curH.Position).Magnitude < 75 then
+						curH.CFrame = CFrame.new(spPart.Position + Vector3.new(0, 2, 0))
+						ExtraFarm.fireTouch(spPart)
+						task.wait(0.12)
+					end
+				end
+			end)
+		end
+
+		-- Buoc 1: Neu phong ong khoi co san quai/linh canh -> DANH SACH QUAI TRUOC!
+		if clearChimneyRoomEnemies() > 0 then
+			collectRoomSpills()
+		end
+
+		-- Buoc 2: Di thang vao vong giao qua that: Workspace.ChristmasHandoff & Workspace.ChristmasTalkRings
 		local ringFolders = {
 			workspace:FindFirstChild("ChristmasHandoff"),
 			workspace:FindFirstChild("ChristmasTalkRings"),
@@ -9086,13 +9156,13 @@ do local _ok, _err = pcall(function()
 			end
 		end
 
-		-- 2. Quet nhanh Prompt / Fireplace trong ban kinh gan (0.05ms)
+		-- Buoc 3: Quet nhanh Prompt / Fireplace trong phong (0.05ms)
+		local exitPart = nil
 		pcall(function()
 			local curHrp = getHRP()
 			if not curHrp then return end
 			local parts = workspace.GetPartBoundsInRadius and workspace:GetPartBoundsInRadius(curHrp.Position, radius or 85) or {}
 			local seenPrompt = {}
-			local exitPart = nil
 			for _, p in ipairs(parts) do
 				if not ExtraFarm.candy then break end
 				if p:IsA("BasePart") then
@@ -9116,26 +9186,43 @@ do local _ok, _err = pcall(function()
 			if count == 0 then
 				pressHoldE(0.65)
 			end
-			-- Nhat HolidayRewardSpill trong phong (neu co)
-			for _, sp in ipairs(CollectionService:GetTagged("HolidayRewardSpill")) do
-				local spPart = firstPart(sp)
-				local curH = getHRP()
-				if spPart and curH and (spPart.Position - curH.Position).Magnitude < 60 then
-					curH.CFrame = CFrame.new(spPart.Position + Vector3.new(0, 2, 0))
-					ExtraFarm.fireTouch(spPart)
-					task.wait(0.12)
-				end
-			end
-			if exitPart and exitPart.Parent then
-				task.wait(0.4)
-				local hrpNow = getHRP()
-				if hrpNow then
-					hrpNow.CFrame = CFrame.new(exitPart.Position + Vector3.new(0, 2.5, 0))
-					ExtraFarm.fireTouch(exitPart)
-					task.wait(0.6)
-				end
-			end
 		end)
+
+		-- Buoc 4: SAU KHI DAT QUA -> cho 0.7s kiem tra xem linh canh / quai phuc kich co spawn ra khong -> DANH HET!
+		if ExtraFarm.candy then
+			task.wait(0.7)
+			if clearChimneyRoomEnemies() > 0 then
+				task.wait(0.35)
+				-- Sau khi ha quai trong phong, thu giao qua lai 1 lan nua neu vong trang van con!
+				for _, folder in ipairs(ringFolders) do
+					if folder then
+						for _, item in ipairs(folder:GetChildren()) do
+							local p = firstPart(item)
+							local curH = getHRP()
+							if p and curH then
+								curH.CFrame = CFrame.new(p.Position + Vector3.new(0, 3, 0))
+								ExtraFarm.fireTouch(p)
+								interactInst(item)
+								pressHoldE(0.65)
+								task.wait(0.35)
+							end
+						end
+					end
+				end
+			end
+			collectRoomSpills()
+		end
+
+		-- Buoc 5: Buoc vao lo suoi (fireplace) de thoat ra mai nha
+		if exitPart and exitPart.Parent and ExtraFarm.candy then
+			task.wait(0.4)
+			local hrpNow = getHRP()
+			if hrpNow then
+				hrpNow.CFrame = CFrame.new(exitPart.Position + Vector3.new(0, 2.5, 0))
+				ExtraFarm.fireTouch(exitPart)
+				task.wait(0.6)
+			end
+		end
 		return count
 	end
 
