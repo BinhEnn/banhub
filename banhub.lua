@@ -8540,7 +8540,7 @@ do local _ok, _err = pcall(function()
 		local onSub = onSubmerged and onSubmerged() or false
 		local ty = pos.Y + (yOff or 0)
 		if not onSub then
-			ty = math.max(ty, 26) -- Mat nuoc Blox Fruits o Y ~ 0..5 -> luon giu tren Y >= 26
+			ty = math.max(ty, 10) -- Mat nuoc o Y ~ 0..4; mat tuyet/Hop Qua o North Pole o Y ~ 17..24 -> giu Y >= 10!
 		end
 		return CFrame.new(pos.X, ty, pos.Z)
 	end
@@ -8549,7 +8549,7 @@ do local _ok, _err = pcall(function()
 		if not pos then return false end
 		local onSub = onSubmerged and onSubmerged() or false
 		if onSub then return pos.Y < -1400 end
-		return pos.Y >= 8
+		return pos.Y >= 6
 	end
 
 	local function setSolidCollision(solid)
@@ -9046,11 +9046,19 @@ do local _ok, _err = pcall(function()
 		return false
 	end
 
-	-- Tuong tac giao qua ben trong nha ong khoi (Workspace.ChristmasHandoff + Workspace.ChristmasTalkRings + Prompt)
+	-- Tuong tac giao qua ben trong nha ong khoi (Workspace.ChristmasHandoff + Workspace.ChristmasTalkRings + giu phim E)
 	local function doInteriorChimneyTasks(radius)
 		local hrp = getHRP()
 		if not hrp then return 0 end
 		local count = 0
+
+		local function pressHoldE(dur)
+			pcall(function()
+				VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+				task.wait(dur or 0.65)
+				VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+			end)
+		end
 
 		-- 1. Uu tien di thang vao vong giao qua that: Workspace.ChristmasHandoff & Workspace.ChristmasTalkRings
 		local ringFolders = {
@@ -9070,11 +9078,7 @@ do local _ok, _err = pcall(function()
 						end
 						ExtraFarm.fireTouch(p)
 						interactInst(item)
-						pcall(function()
-							VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-							task.wait(0.25)
-							VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-						end)
+						pressHoldE(0.65)
 						count += 1
 						task.wait(0.45)
 					end
@@ -9086,7 +9090,7 @@ do local _ok, _err = pcall(function()
 		pcall(function()
 			local curHrp = getHRP()
 			if not curHrp then return end
-			local parts = workspace.GetPartBoundsInRadius and workspace:GetPartBoundsInRadius(curHrp.Position, radius or 75) or {}
+			local parts = workspace.GetPartBoundsInRadius and workspace:GetPartBoundsInRadius(curHrp.Position, radius or 85) or {}
 			local seenPrompt = {}
 			local exitPart = nil
 			for _, p in ipairs(parts) do
@@ -9103,17 +9107,24 @@ do local _ok, _err = pcall(function()
 						curHrp.CFrame = CFrame.new(p.Position + Vector3.new(0, 3, 0))
 						task.wait(0.15)
 						ExtraFarm.firePrompt(pr)
+						pressHoldE(math.max(pr.HoldDuration or 0.5, 0.5))
 						count += 1
 						task.wait(0.35)
 					end
 				end
 			end
 			if count == 0 then
-				pcall(function()
-					VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-					task.wait(0.25)
-					VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-				end)
+				pressHoldE(0.65)
+			end
+			-- Nhat HolidayRewardSpill trong phong (neu co)
+			for _, sp in ipairs(CollectionService:GetTagged("HolidayRewardSpill")) do
+				local spPart = firstPart(sp)
+				local curH = getHRP()
+				if spPart and curH and (spPart.Position - curH.Position).Magnitude < 60 then
+					curH.CFrame = CFrame.new(spPart.Position + Vector3.new(0, 2, 0))
+					ExtraFarm.fireTouch(spPart)
+					task.wait(0.12)
+				end
 			end
 			if exitPart and exitPart.Parent then
 				task.wait(0.4)
@@ -9242,20 +9253,23 @@ do local _ok, _err = pcall(function()
 			if best.prompt and best.prompt.Enabled then ExtraFarm.firePrompt(best.prompt) end
 			interactInst(best.inst)
 
-			-- Cho roi vao ong khoi / kich hoat ChristmasIndoors (toi da 2.1s)
+			-- Cho roi vao ong khoi / kich hoat ChristmasIndoors (toi da 2.4s)
 			local entered = false
-			for _ = 1, 14 do
+			for step = 1, 16 do
 				if not ExtraFarm.candy then break end
 				task.wait(0.15)
-				local curHrp = getHRP()
+				local curHrp, curHum = getHRP()
 				if not curHrp then break end
 				if isCurrentlyIndoors() or (curHrp.Position - topPos).Magnitude > 22 then
 					entered = true
 					break
 				end
-				-- Kich hoat lai fireTouch vao Mouth khi dang roi
+				-- Giua chung neu chua tut xuong -> nhay nhe 1 cai + kich hoat Mouth
+				if step == 6 and curHum then
+					curHum.Jump = true
+				end
 				ExtraFarm.fireTouch(best.part)
-				if not onSubmerged() and curHrp.Position.Y < 14 then
+				if not onSubmerged() and curHrp.Position.Y < 10 then
 					curHrp.CFrame = CFrame.new(topPos + Vector3.new(0, 10, 0))
 					curHrp.AssemblyLinearVelocity = Vector3.zero
 					break
@@ -9283,52 +9297,84 @@ do local _ok, _err = pcall(function()
 		return true
 	end
 
-	-- Dap Hop Qua That: Workspace.ChristmasGiftBoxes.ChristmasGiftBox
+	-- Dap Hop Qua That: Workspace.ChristmasGiftBoxes.ChristmasGiftBox (DUNG THANG NGANG MAT DAT DAM M1 MELEE!)
+	local function sendM1Punch()
+		pcall(function()
+			local tool = player.Character and player.Character:FindFirstChildOfClass("Tool")
+			if tool then tool:Activate() end
+		end)
+		-- Click chuot trai o mep phai man hinh (tranh click nham vao menu B.an Hub o goc trai!)
+		pcall(function()
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+			local cx, cy = math.floor(vp.X - 25), math.floor(vp.Y * 0.5)
+			VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+			task.wait(0.03)
+			VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+		end)
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton1(Vector2.new())
+		end)
+	end
+
 	local function doGiftBox(boxEntry)
 		if not boxEntry or not boxEntry.part or not boxEntry.part.Parent or not isAboveWater(boxEntry.part.Position) then return false end
 		local bpos = boxEntry.part.Position
 		CandyCfg.boxTargetPos = bpos
 		CandyCfg.boxTargetAt = os.clock()
-		setStatus("Auto Candy: bay toi Hop Qua [" .. boxEntry.inst.Name .. "]...")
-		moveTo(safeFlyCF(bpos, 4))
+		setStatus("Auto Candy: bay toi Hop Qua de dam M1...")
+
+		-- Dung thang tren mat tuyet cach hop 4 stud (KHONG bay cao hon hop 8 stud, KHONG chui dau xuong dat!)
+		local standY = math.max(bpos.Y + 2.2, 11)
+		local standPos = Vector3.new(bpos.X + 4.2, standY, bpos.Z)
+		moveTo(CFrame.new(standPos))
 		if not ExtraFarm.candy then return true end
 
+		-- Bat Buso Haki + cam Vo (Melee)
+		pcall(function()
+			if CommF and player.Character and not player.Character:FindFirstChild("HasBuso") then
+				CommF:InvokeServer("Buso")
+			end
+		end)
+		equip("Melee")
+
 		if boxEntry.hum and boxEntry.hum.Health > 0 then
-			fightMobEx(boxEntry.inst, function() return "Auto Candy: dap Hop Qua " .. boxEntry.inst.Name end, nil, {
+			fightMobEx(boxEntry.inst, function() return "Auto Candy: dam Hop Qua " .. boxEntry.inst.Name end, nil, {
 				stopCheck = function() return not ExtraFarm.candy end,
 			})
 		else
-			-- Dap bang Melee + RegAttack/RegHit + VirtualUser + Touch + Prompt cho toi khi hop vo!
-			equip("Melee")
-			interactInst(boxEntry.inst)
 			local targetObj = boxEntry.inner or boxEntry.inst
-			for _ = 1, 12 do
-				if not ExtraFarm.candy or not boxEntry.inst.Parent or not boxEntry.part.Parent then break end
+			local tStart = os.clock()
+			setStatus("Auto Candy: dang dam Hop Qua (M1)...")
+			-- Dam lien tuc toi khi hop vo hoac toi da 6.5 giay
+			while ExtraFarm.candy and boxEntry.inst.Parent and boxEntry.part.Parent and (os.clock() - tStart) < 6.5 do
 				local curHrp = getHRP()
-				if curHrp then
-					local pNow = boxEntry.part.Position
-					curHrp.CFrame = CFrame.new(pNow + Vector3.new(0, 4, 3), pNow)
-					curHrp.AssemblyLinearVelocity = Vector3.zero
-				end
+				if not curHrp then break end
+				local pNow = boxEntry.part.Position
+				local sy = math.max(pNow.Y + 2.2, 11)
+				local sPos = Vector3.new(pNow.X + 4.0, sy, pNow.Z)
+				-- Giu nhan vat DUNG THANG, mat nhin NGANG vao hop qua -> hitbox dam M1 trung 100%!
+				curHrp.CFrame = CFrame.lookAt(sPos, Vector3.new(pNow.X, sy, pNow.Z))
+				curHrp.AssemblyLinearVelocity = Vector3.zero
+
+				-- 1. Dam M1 that (Tool:Activate + VirtualInputManager + VirtualUser)
+				sendM1Punch()
+				-- 2. Gui kem RegisterAttack / RegisterHit (phong truong hop hop nhan damage qua Net)
 				if RegAttack and RegHit then
 					pcall(function()
 						RegAttack:FireServer(0.4)
 						RegHit:FireServer(boxEntry.part, { { targetObj, boxEntry.part } })
 					end)
 				end
-				pcall(function()
-					local tool = player.Character and player.Character:FindFirstChildOfClass("Tool")
-					if tool then tool:Activate() end
-					VirtualUser:CaptureController()
-					VirtualUser:ClickButton1(Vector2.new())
-				end)
+				-- 3. Touch / Prompt (neu hop mo bang cham)
 				ExtraFarm.fireTouch(boxEntry.part)
 				interactInst(boxEntry.inst)
-				task.wait(0.22)
+				task.wait(0.18)
 			end
 		end
 
-		boxSkip[boxEntry.part] = os.clock() + 18
+		boxSkip[boxEntry.part] = os.clock() + 15
 		CandyCfg.giftsBroken += 1
 		task.wait(0.35)
 		scanWorld(true) -- Quet ngay HolidayRewardSpill & ChristmasGiftMob vua roi/chui ra!
